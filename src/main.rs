@@ -82,6 +82,9 @@ struct FilesystemStatus {
 
 #[derive(Clone, Serialize)]
 struct DashboardPayload {
+    app_name: &'static str,
+    version: &'static str,
+    hostname: String,
     history: Vec<Sample>,
     uptime_secs: u64,
     filesystems: Vec<FilesystemStatus>,
@@ -267,11 +270,15 @@ async fn main() {
     let initial_cfg = parse_config(&config_path)
         .unwrap_or_else(|e| panic!("Failed to load '{}': {}", config_path, e));
     let bind_addr = initial_cfg.bind_addr.clone();
+    let hostname = System::host_name().unwrap_or_else(|| "unknown-host".to_string());
 
     let shared_cfg = Arc::new(RwLock::new(initial_cfg));
     let reload_notify = Arc::new(Notify::new());
 
     let state = Arc::new(Mutex::new(DashboardPayload {
+        app_name: env!("CARGO_PKG_NAME"),
+        version: env!("CARGO_PKG_VERSION"),
+        hostname,
         history: Vec::new(),
         uptime_secs: 0,
         filesystems: Vec::new(),

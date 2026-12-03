@@ -3,10 +3,15 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>MiniMonitor Status</title>
+  <title>MiniMonitor</title>
   <style>
     :root { --bg: #0f172a; --card: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --ok: #22c55e; --bad: #ef4444; --accent: #38bdf8; }
     body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 1.5rem; }
+    .header { max-width: 900px; margin: 0 auto 1rem; padding: .9rem 1.1rem; background: var(--card); border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,.25); display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem; }
+    .header-left { display: flex; align-items: baseline; gap: .65rem; }
+    .app-title { font-size: 1.25rem; font-weight: 700; color: var(--text); margin: 0; }
+    .app-ver { font-size: .8rem; font-weight: 600; color: var(--accent); background: #0f172a; padding: .15rem .5rem; border-radius: 999px; }
+    .host-name { font-size: .95rem; font-weight: 500; color: var(--muted); }
     .grid { display: grid; gap: 1rem; max-width: 900px; margin: 0 auto; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
     .card { background: var(--card); border-radius: 10px; padding: 1.1rem; box-shadow: 0 4px 12px rgba(0,0,0,.25); }
     .wide { grid-column: 1 / -1; }
@@ -18,12 +23,20 @@
     .dot.ok { background: var(--ok); }
     .bar-bg { background: #0f172a; height: 10px; border-radius: 5px; overflow: hidden; margin-top: .4rem; }
     .bar-fill { background: var(--accent); height: 100%; transition: width .3s; }
-    svg { width: 100%; height: 180px; background: #0f172a; border-radius: 8px; }
+    svg { width: 100%; height: 210px; background: #0f172a; border-radius: 8px; display: block; }
     .stat { font-size: 1.4rem; font-weight: 600; }
     .sub { font-size: .8rem; color: var(--muted); margin-top: .35rem; }
   </style>
 </head>
 <body>
+  <header class="header">
+    <div class="header-left">
+      <h1 id="app-name" class="app-title">minimonitor</h1>
+      <span id="app-version" class="app-ver">v--</span>
+    </div>
+    <div id="host-name" class="host-name">--</div>
+  </header>
+
   <div class="grid" id="main-grid">
     <div class="card">
       <h2>Quick Links</h2>
@@ -58,8 +71,10 @@
 
     <div class="card wide">
       <h2>SoC Temperature: <span id="temp-now" style="color:var(--accent)">-- °C</span></h2>
-      <svg id="chart" viewBox="0 0 600 180" preserveAspectRatio="none">
+      <svg id="chart" viewBox="0 0 640 210" preserveAspectRatio="xMidYMid meet">
+        <g id="chart-grid"></g>
         <polyline id="temp-line" fill="none" stroke="#38bdf8" stroke-width="2.5" points="" />
+        <g id="chart-labels" font-family="system-ui, sans-serif" font-size="11" fill="#94a3b8"></g>
       </svg>
     </div>
   </div>
@@ -72,9 +87,104 @@
       return d > 0 ? `${d}d ${h}h ${m}m` : `${h}h ${m}m`;
     }
 
+    function formatTimestamp(unixSecs, includeDate) {
+      const dt = new Date(unixSecs * 1000);
+      const hh = String(dt.getHours()).padStart(2, '0');
+      const mm = String(dt.getMinutes()).padStart(2, '0');
+      const ss = String(dt.getSeconds()).padStart(2, '0');
+      if (!includeDate) return `${hh}:${mm}:${ss}`;
+      const mon = String(dt.getMonth() + 1).padStart(2, '0');
+      const day = String(dt.getDate()).padStart(2, '0');
+      return `${mon}/${day} ${hh}:${mm}:${ss}`;
+    }
+
+    function svgEl(tag, attrs) {
+      const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      return el;
+    }
+
+    function renderTempChart(history) {
+      const minT = 30, maxT = 85;
+      const WINDOW_SECS = 180; // 3-minute rolling window (36 samples at 5s intervals)
+      const STEP_SECS = 30;    // Clean 30-second clock boundaries (:00, :30)
+      const padL = 48, padR = 24, padT = 14, padB = 28;
+      const plotW = 640 - padL - padR;
+      const plotH = 210 - padT - padB;
+
+      const gridG = document.getElementById('chart-grid');
+      const labelsG = document.getElementById('chart-labels');
+      gridG.replaceChildren();
+      labelsG.replaceChildren();
+
+      // Y-axis ticks (Celsius) & horizontal guide lines
+      const yTicks = [30, 45, 60, 75, 85];
+      for (const t of yTicks) {
+        const y = padT + plotH - ((t - minT) / (maxT - minT)) * plotH;
+        gridG.appendChild(svgEl('line', {
+          x1: padL, y1: y.toFixed(1),
+          x2: padL + plotW, y2: y.toFixed(1),
+          stroke: '#1e293b', 'stroke-width': '1'
+        }));
+        const lbl = svgEl('text', {
+          x: padL - 6, y: (y + 4).toFixed(1),
+          'text-anchor': 'end'
+        });
+        lbl.textContent = `${t}°C`;
+        labelsG.appendChild(lbl);
+      }
+
+      if (!history.length) return;
+
+      const winEnd = history[history.length - 1].ts;
+      const winStart = winEnd - WINDOW_SECS;
+
+      // Position polyline points across the fixed rolling window
+      const pts = history
+        .filter((s) => s.ts >= winStart)
+        .map((s) => {
+          const x = padL + ((s.ts - winStart) / WINDOW_SECS) * plotW;
+          const clamped = Math.min(Math.max(s.temp_c, minT), maxT);
+          const y = padT + plotH - ((clamped - minT) / (maxT - minT)) * plotH;
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        })
+        .join(' ');
+      document.getElementById('temp-line').setAttribute('points', pts);
+
+      const spansDays =
+        new Date(winStart * 1000).toDateString() !== new Date(winEnd * 1000).toDateString();
+
+      // Place gridlines and HH:MM:SS labels at fixed 30-second boundaries
+      const firstTick = Math.ceil(winStart / STEP_SECS) * STEP_SECS;
+      for (let tickTs = firstTick; tickTs <= winEnd; tickTs += STEP_SECS) {
+        const x = padL + ((tickTs - winStart) / WINDOW_SECS) * plotW;
+
+        gridG.appendChild(svgEl('line', {
+          x1: x.toFixed(1), y1: padT,
+          x2: x.toFixed(1), y2: padT + plotH,
+          stroke: '#1e293b', 'stroke-width': '1'
+        }));
+
+        // Skip labels too close to the left or right border so text never clips
+        if (x < padL + 26 || x > padL + plotW - 26) continue;
+
+        const lbl = svgEl('text', {
+          x: x.toFixed(1), y: padT + plotH + 18,
+          'text-anchor': 'middle'
+        });
+        lbl.textContent = formatTimestamp(tickTs, spansDays);
+        labelsG.appendChild(lbl);
+      }
+    }
+
     async function refresh() {
       const res = await fetch('/api/metrics');
       const d = await res.json();
+
+      document.getElementById('app-name').textContent = d.app_name;
+      document.getElementById('app-version').textContent = `v${d.version}`;
+      document.getElementById('host-name').textContent = d.hostname;
+      document.title = `${d.app_name} — ${d.hostname}`;
 
       const svcContainer = document.getElementById('services-list');
       const linkContainer = document.getElementById('links-list');
@@ -143,16 +253,9 @@
         document.getElementById('swap-bar').style.width = last.swap_total_mb ? `${(last.swap_used_mb / last.swap_total_mb) * 100}%` : '0%';
 
         document.getElementById('temp-now').textContent = `${last.temp_c.toFixed(1)} °C`;
-
-        const minT = 30, maxT = 85;
-        const pts = d.history.map((s, i) => {
-          const x = (i / Math.max(d.history.length - 1, 1)) * 600;
-          const clamped = Math.min(Math.max(s.temp_c, minT), maxT);
-          const y = 170 - ((clamped - minT) / (maxT - minT)) * 160;
-          return `${x.toFixed(1)},${y.toFixed(1)}`;
-        }).join(' ');
-        document.getElementById('temp-line').setAttribute('points', pts);
       }
+
+      renderTempChart(d.history);
     }
     refresh();
     setInterval(refresh, 5000);
