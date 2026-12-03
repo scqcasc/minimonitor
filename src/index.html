@@ -26,15 +26,12 @@
   <div class="grid">
     <div class="card">
       <h2>Quick Links</h2>
-      <a class="nav-link" href="https://dns.home.arpa" target="_blank" rel="noopener">AdGuard Home ↗</a>
-      <a class="nav-link" href="https://sync.home.arpa" target="_blank" rel="noopener">Syncthing ↗</a>
+      <div id="links-list"></div>
     </div>
 
     <div class="card">
       <h2>Services</h2>
-      <span class="badge"><span id="dot-ag" class="dot"></span>AdGuard Home</span>
-      <span class="badge"><span id="dot-st" class="dot"></span>Syncthing</span>
-      <span class="badge"><span id="dot-cd" class="dot"></span>Caddy Proxy</span>
+      <div id="services-list"></div>
     </div>
 
     <div class="card">
@@ -81,9 +78,30 @@
     async function refresh() {
       const res = await fetch('/api/metrics');
       const d = await res.json();
-      document.getElementById('dot-ag').classList.toggle('ok', d.adguard_ok);
-      document.getElementById('dot-st').classList.toggle('ok', d.syncthing_ok);
-      document.getElementById('dot-cd').classList.toggle('ok', d.caddy_ok);
+
+      const svcContainer = document.getElementById('services-list');
+      const linkContainer = document.getElementById('links-list');
+      svcContainer.replaceChildren();
+      linkContainer.replaceChildren();
+
+      for (const svc of d.services) {
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        const dot = document.createElement('span');
+        dot.className = svc.active ? 'dot ok' : 'dot';
+        badge.append(dot, document.createTextNode(svc.name));
+        svcContainer.appendChild(badge);
+
+        if (svc.url) {
+          const a = document.createElement('a');
+          a.className = 'nav-link';
+          a.href = svc.url;
+          a.target = '_blank';
+          a.rel = 'noopener';
+          a.textContent = `${svc.name} ↗`;
+          linkContainer.appendChild(a);
+        }
+      }
 
       document.getElementById('uptime-text').textContent = formatUptime(d.uptime_secs);
       const thirtyDays = 30 * 86400;

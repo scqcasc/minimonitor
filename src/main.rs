@@ -1,14 +1,41 @@
 use axum::{extract::State, response::Html, routing::get, Json, Router};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
+    env, fs,
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use sysinfo::{Disks, MemoryRefreshKind, RefreshKind, System};
 use tokio::process::Command;
 
-const MAX_POINTS: usize = 120; // 10 minutes at 5s intervals
+const MAX_POINTS: usize = 120;
+
+#[derive(Clone, Deserialize)]
+struct ServiceConfig {
+    name: String,
+    unit: String,
+    #[serde(default)]
+    url: Option<String>,
+}
+
+#[derive(Clone, Deserialize)]
+struct AppConfig {
+    #[serde(default = "default_bind")]
+    bind_addr: String,
+    #[serde(default = "default_poll")]
+    poll_interval_secs: u64,
+    #[serde(default)]
+    services: Vec<ServiceConfig>,
+}
+
+fn default_bind() -> String {
+    "127.0.0.1:9100".to_string()
+}
+
+fn default_poll() -> u64 {
+    5
+}
 
 #[derive(Clone, Serialize)]
 struct Sample {
@@ -21,14 +48,19 @@ struct Sample {
 }
 
 #[derive(Clone, Serialize)]
+struct ServiceStatus {
+    name: String,
+    active: bool,
+    url: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
 struct DashboardPayload {
     history: Vec<Sample>,
     uptime_secs: u64,
     disk_used_gb: f64,
     disk_total_gb: f64,
-    adguard_ok: bool,
-    syncthing_ok: bool,
-    caddy_ok: bool,
+    services: Vec<ServiceStatus>,
 }
 
 type SharedState = Arc<Mutex<DashboardPayload>>;
@@ -60,7 +92,7 @@ async fn is_unit_active(unit: &str) -> bool {
         .unwrap_or(false)
 }
 
-async fn collector(state: SharedState) {
+async fn collector(state: SharedState, cfg: AppConfig) {
     let mut sys = System::new_with_specifics(
         RefreshKind::nothing().with_memory(MemoryRefreshKind::everything()),
     );
@@ -100,9 +132,15 @@ async fn collector(state: SharedState) {
             })
             .unwrap_or((0.0, 0.0));
 
-        let adguard_ok = is_unit_active("AdGuardHome.service").await;
-        let syncthing_ok = is_unit_active("syncthing@seanq.service").await;
-        let caddy_ok = is_unit_active("caddy.service").await;
+        let mut statuses = Vec::with_capacity(cfg.services.len());
+        for svc in &cfg.services {
+            let active = is_unit_active(&svc.unit).await;
+            statuses.push(ServiceStatus {
+                name: svc.name.clone(),
+                active,
+                url: svc.url.clone(),
+            });
+        }
 
         {
             let mut lock = state.lock().unwrap();
@@ -110,12 +148,10 @@ async fn collector(state: SharedState) {
             lock.uptime_secs = uptime_secs;
             lock.disk_used_gb = (disk_used_gb * 10.0).round() / 10.0;
             lock.disk_total_gb = (disk_total_gb * 10.0).round() / 10.0;
-            lock.adguard_ok = adguard_ok;
-            lock.syncthing_ok = syncthing_ok;
-            lock.caddy_ok = caddy_ok;
+            lock.services = statuses;
         }
 
-        tokio::time::sleep(Duration::from_secs(5)).await;
+        tokio::time::sleep(Duration::from_secs(cfg.poll_interval_secs)).await;
     }
 }
 
@@ -128,27 +164,42 @@ async fn metrics(State(state): State<SharedState>) -> Json<DashboardPayload> {
     Json(data)
 }
 
+fn load_config() -> AppConfig {
+    let args: Vec<String> = env::args().collect();
+    let path = args
+        .windows(2)
+        .find(|w| w[0] == "--config" || w[0] == "-c")
+        .map(|w| w[1].as_str())
+        .unwrap_or("/etc/radxa-dash/config.yaml");
+
+    let raw = fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("Failed to read config file '{}': {}", path, e));
+    yaml_serde::from_str(&raw)
+        .unwrap_or_else(|e| panic!("Failed to parse YAML config '{}': {}", path, e))
+}
+
 #[tokio::main]
 async fn main() {
+    let cfg = load_config();
+    let bind_addr = cfg.bind_addr.clone();
+
     let state = Arc::new(Mutex::new(DashboardPayload {
         history: Vec::new(),
         uptime_secs: 0,
         disk_used_gb: 0.0,
         disk_total_gb: 0.0,
-        adguard_ok: false,
-        syncthing_ok: false,
-        caddy_ok: false,
+        services: Vec::new(),
     }));
 
-    tokio::spawn(collector(state.clone()));
+    tokio::spawn(collector(state.clone(), cfg));
 
     let app = Router::new()
         .route("/", get(index))
         .route("/api/metrics", get(metrics))
         .with_state(state);
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:9100")
+    let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await
-        .expect("Failed to bind 127.0.0.1:9100");
+        .unwrap_or_else(|e| panic!("Failed to bind {}: {}", bind_addr, e));
     axum::serve(listener, app).await.unwrap();
 }
