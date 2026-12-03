@@ -1,6 +1,8 @@
 # Radxa-Dash
 A simple dashboard for my Radxa 3W Zero running various tools.  It is very lightweight (has to be as the 3W Zero has 1GB RAM), and has no external requirements.  No CDN required.
 
+![radxa-dash screenshot](radxa-dash.png)
+
 ## Configuration
 Create /etc/radxa-dash/config.yaml
 
