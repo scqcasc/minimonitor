@@ -253,7 +253,7 @@ fn config_path_from_args() -> String {
     args.windows(2)
         .find(|w| w[0] == "--config" || w[0] == "-c")
         .map(|w| w[1].clone())
-        .unwrap_or_else(|| "/etc/radxa-dash/config.yaml".to_string())
+        .unwrap_or_else(|| "/etc/minimonitor/config.yaml".to_string())
 }
 
 fn parse_config(path: &str) -> Result<AppConfig, String> {

@@ -1,12 +1,12 @@
 [Unit]
-Description=Radxa Zero 3W Health Dashboard
+Description=MiniMonitor Health Dashboard
 After=network.target
 
 [Service]
 Type=simple
 User=nobody
 Group=nogroup
-ExecStart=/usr/local/bin/radxa-dash
+ExecStart=/usr/local/bin/minimonitor
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=5
