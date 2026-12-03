@@ -7,26 +7,41 @@
   <style>
     :root { --bg: #0f172a; --card: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --ok: #22c55e; --bad: #ef4444; --accent: #38bdf8; }
     body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 1.5rem; }
-    .grid { display: grid; gap: 1rem; max-width: 900px; margin: 0 auto; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+    .grid { display: grid; gap: 1rem; max-width: 900px; margin: 0 auto; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
     .card { background: var(--card); border-radius: 10px; padding: 1.1rem; box-shadow: 0 4px 12px rgba(0,0,0,.25); }
     .wide { grid-column: 1 / -1; }
     h2 { margin: 0 0 .75rem; font-size: .95rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
-    .badge { display: inline-flex; align-items: center; gap: .45rem; padding: .35rem .7rem; border-radius: 6px; background: #0f172a; margin: .25rem .4rem .25rem 0; font-size: .9rem; }
+    .badge, .nav-link { display: inline-flex; align-items: center; gap: .45rem; padding: .4rem .75rem; border-radius: 6px; background: #0f172a; margin: .25rem .4rem .25rem 0; font-size: .9rem; color: var(--text); text-decoration: none; border: 1px solid transparent; transition: border-color .2s, color .2s; }
+    .nav-link:hover { border-color: var(--accent); color: var(--accent); }
     .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--bad); }
     .dot.ok { background: var(--ok); }
     .bar-bg { background: #0f172a; height: 10px; border-radius: 5px; overflow: hidden; margin-top: .4rem; }
     .bar-fill { background: var(--accent); height: 100%; transition: width .3s; }
     svg { width: 100%; height: 180px; background: #0f172a; border-radius: 8px; }
     .stat { font-size: 1.4rem; font-weight: 600; }
+    .sub { font-size: .8rem; color: var(--muted); margin-top: .35rem; }
   </style>
 </head>
 <body>
   <div class="grid">
-    <div class="card wide">
+    <div class="card">
+      <h2>Quick Links</h2>
+      <a class="nav-link" href="https://dns.home.arpa" target="_blank" rel="noopener">AdGuard Home ↗</a>
+      <a class="nav-link" href="https://sync.home.arpa" target="_blank" rel="noopener">Syncthing ↗</a>
+    </div>
+
+    <div class="card">
       <h2>Services</h2>
       <span class="badge"><span id="dot-ag" class="dot"></span>AdGuard Home</span>
       <span class="badge"><span id="dot-st" class="dot"></span>Syncthing</span>
       <span class="badge"><span id="dot-cd" class="dot"></span>Caddy Proxy</span>
+    </div>
+
+    <div class="card">
+      <h2>Uptime</h2>
+      <div id="uptime-text" class="stat">--</div>
+      <div class="bar-bg"><div id="uptime-bar" class="bar-fill" style="width:0%"></div></div>
+      <div class="sub">30-day milestone scale</div>
     </div>
 
     <div class="card">
@@ -56,12 +71,23 @@
   </div>
 
   <script>
+    function formatUptime(secs) {
+      const d = Math.floor(secs / 86400);
+      const h = Math.floor((secs % 86400) / 3600);
+      const m = Math.floor((secs % 3600) / 60);
+      return d > 0 ? `${d}d ${h}h ${m}m` : `${h}h ${m}m`;
+    }
+
     async function refresh() {
       const res = await fetch('/api/metrics');
       const d = await res.json();
       document.getElementById('dot-ag').classList.toggle('ok', d.adguard_ok);
       document.getElementById('dot-st').classList.toggle('ok', d.syncthing_ok);
       document.getElementById('dot-cd').classList.toggle('ok', d.caddy_ok);
+
+      document.getElementById('uptime-text').textContent = formatUptime(d.uptime_secs);
+      const thirtyDays = 30 * 86400;
+      document.getElementById('uptime-bar').style.width = `${Math.min((d.uptime_secs / thirtyDays) * 100, 100)}%`;
 
       if (d.history.length) {
         const last = d.history[d.history.length - 1];

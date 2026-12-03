@@ -23,6 +23,7 @@ struct Sample {
 #[derive(Clone, Serialize)]
 struct DashboardPayload {
     history: Vec<Sample>,
+    uptime_secs: u64,
     disk_used_gb: f64,
     disk_total_gb: f64,
     adguard_ok: bool,
@@ -39,6 +40,15 @@ async fn read_soc_temp() -> f32 {
         .and_then(|s| s.trim().parse::<f32>().ok())
         .map(|milli| milli / 1000.0)
         .unwrap_or(0.0)
+}
+
+async fn read_uptime_secs() -> u64 {
+    tokio::fs::read_to_string("/proc/uptime")
+        .await
+        .ok()
+        .and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok())
+        .map(|secs| secs as u64)
+        .unwrap_or(0)
 }
 
 async fn is_unit_active(unit: &str) -> bool {
@@ -62,6 +72,7 @@ async fn collector(state: SharedState) {
         disks.refresh(true);
 
         let temp_c = read_soc_temp().await;
+        let uptime_secs = read_uptime_secs().await;
         let ts = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -89,7 +100,6 @@ async fn collector(state: SharedState) {
             })
             .unwrap_or((0.0, 0.0));
 
-        // Note: adjust syncthing unit name if running as user service
         let adguard_ok = is_unit_active("AdGuardHome.service").await;
         let syncthing_ok = is_unit_active("syncthing@seanq.service").await;
         let caddy_ok = is_unit_active("caddy.service").await;
@@ -97,6 +107,7 @@ async fn collector(state: SharedState) {
         {
             let mut lock = state.lock().unwrap();
             lock.history = ring.iter().cloned().collect();
+            lock.uptime_secs = uptime_secs;
             lock.disk_used_gb = (disk_used_gb * 10.0).round() / 10.0;
             lock.disk_total_gb = (disk_total_gb * 10.0).round() / 10.0;
             lock.adguard_ok = adguard_ok;
@@ -121,6 +132,7 @@ async fn metrics(State(state): State<SharedState>) -> Json<DashboardPayload> {
 async fn main() {
     let state = Arc::new(Mutex::new(DashboardPayload {
         history: Vec::new(),
+        uptime_secs: 0,
         disk_used_gb: 0.0,
         disk_total_gb: 0.0,
         adguard_ok: false,
