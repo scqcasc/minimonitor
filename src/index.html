@@ -11,6 +11,7 @@
     .card { background: var(--card); border-radius: 10px; padding: 1.1rem; box-shadow: 0 4px 12px rgba(0,0,0,.25); }
     .wide { grid-column: 1 / -1; }
     h2 { margin: 0 0 .75rem; font-size: .95rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+    .fs-title { text-transform: none; }
     .badge, .nav-link { display: inline-flex; align-items: center; gap: .45rem; padding: .4rem .75rem; border-radius: 6px; background: #0f172a; margin: .25rem .4rem .25rem 0; font-size: .9rem; color: var(--text); text-decoration: none; border: 1px solid transparent; transition: border-color .2s, color .2s; }
     .nav-link:hover { border-color: var(--accent); color: var(--accent); }
     .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--bad); }
@@ -23,7 +24,7 @@
   </style>
 </head>
 <body>
-  <div class="grid">
+  <div class="grid" id="main-grid">
     <div class="card">
       <h2>Quick Links</h2>
       <div id="links-list"></div>
@@ -53,11 +54,7 @@
       <div class="bar-bg"><div id="swap-bar" class="bar-fill" style="width:0%"></div></div>
     </div>
 
-    <div class="card">
-      <h2>Root SSD (/)</h2>
-      <div id="disk-text" class="stat">-- / -- GB</div>
-      <div class="bar-bg"><div id="disk-bar" class="bar-fill" style="width:0%"></div></div>
-    </div>
+    <div id="fs-anchor" style="display:contents"></div>
 
     <div class="card wide">
       <h2>SoC Temperature: <span id="temp-now" style="color:var(--accent)">-- °C</span></h2>
@@ -103,6 +100,36 @@
         }
       }
 
+      const fsAnchor = document.getElementById('fs-anchor');
+      fsAnchor.replaceChildren();
+      for (const fsItem of d.filesystems) {
+        const card = document.createElement('div');
+        card.className = 'card';
+
+        const h2 = document.createElement('h2');
+        h2.className = 'fs-title';
+        h2.textContent = `FS: ${fsItem.path}`;
+
+        const stat = document.createElement('div');
+        stat.className = 'stat';
+        stat.textContent = `${fsItem.used_gb} / ${fsItem.total_gb} GB`;
+
+        const barBg = document.createElement('div');
+        barBg.className = 'bar-bg';
+        const barFill = document.createElement('div');
+        barFill.className = 'bar-fill';
+        const pct = fsItem.total_gb ? (fsItem.used_gb / fsItem.total_gb) * 100 : 0;
+        barFill.style.width = `${pct}%`;
+        barBg.appendChild(barFill);
+
+        const sub = document.createElement('div');
+        sub.className = 'sub';
+        sub.textContent = `Mount: ${fsItem.mount_point}`;
+
+        card.append(h2, stat, barBg, sub);
+        fsAnchor.appendChild(card);
+      }
+
       document.getElementById('uptime-text').textContent = formatUptime(d.uptime_secs);
       const thirtyDays = 30 * 86400;
       document.getElementById('uptime-bar').style.width = `${Math.min((d.uptime_secs / thirtyDays) * 100, 100)}%`;
@@ -126,9 +153,6 @@
         }).join(' ');
         document.getElementById('temp-line').setAttribute('points', pts);
       }
-
-      document.getElementById('disk-text').textContent = `${d.disk_used_gb} / ${d.disk_total_gb} GB`;
-      document.getElementById('disk-bar').style.width = d.disk_total_gb ? `${(d.disk_used_gb / d.disk_total_gb) * 100}%` : '0%';
     }
     refresh();
     setInterval(refresh, 5000);

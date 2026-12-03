@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
     env, fs,
+    os::unix::fs::MetadataExt,
+    path::Path,
     sync::{Arc, Mutex, RwLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -23,6 +25,16 @@ struct ServiceConfig {
     url: Option<String>,
 }
 
+#[derive(Clone, Default, Deserialize)]
+struct FilesystemsConfig {
+    #[serde(default = "default_fs_paths")]
+    paths: Vec<String>,
+}
+
+fn default_fs_paths() -> Vec<String> {
+    vec!["/".to_string()]
+}
+
 #[derive(Clone, Deserialize)]
 struct AppConfig {
     #[serde(default = "default_bind")]
@@ -31,6 +43,8 @@ struct AppConfig {
     poll_interval_secs: u64,
     #[serde(default)]
     services: Vec<ServiceConfig>,
+    #[serde(default)]
+    filesystems: FilesystemsConfig,
 }
 
 fn default_bind() -> String {
@@ -59,11 +73,18 @@ struct ServiceStatus {
 }
 
 #[derive(Clone, Serialize)]
+struct FilesystemStatus {
+    path: String,
+    mount_point: String,
+    used_gb: f64,
+    total_gb: f64,
+}
+
+#[derive(Clone, Serialize)]
 struct DashboardPayload {
     history: Vec<Sample>,
     uptime_secs: u64,
-    disk_used_gb: f64,
-    disk_total_gb: f64,
+    filesystems: Vec<FilesystemStatus>,
     services: Vec<ServiceStatus>,
 }
 
@@ -95,6 +116,47 @@ async fn is_unit_active(unit: &str) -> bool {
         .await
         .map(|s| s.success())
         .unwrap_or(false)
+}
+
+fn resolve_filesystem(disks: &Disks, target_path: &str) -> FilesystemStatus {
+    let target = Path::new(target_path);
+    let target_dev = fs::metadata(target).ok().map(|m| m.dev());
+
+    // 1. Match by Unix device ID (st_dev) so subdirectories resolve to their host mount
+    let matched_disk = target_dev
+        .and_then(|dev| {
+            disks.iter().find(|d| {
+                fs::metadata(d.mount_point())
+                    .map(|m| m.dev() == dev)
+                    .unwrap_or(false)
+            })
+        })
+        // 2. Fallback: longest mount-point prefix match
+        .or_else(|| {
+            disks
+                .iter()
+                .filter(|d| target.starts_with(d.mount_point()))
+                .max_by_key(|d| d.mount_point().as_os_str().len())
+        });
+
+    if let Some(d) = matched_disk {
+        let total = d.total_space() as f64 / 1_073_741_824.0;
+        let avail = d.available_space() as f64 / 1_073_741_824.0;
+        let used = (total - avail).max(0.0);
+        FilesystemStatus {
+            path: target_path.to_string(),
+            mount_point: d.mount_point().to_string_lossy().into_owned(),
+            used_gb: (used * 10.0).round() / 10.0,
+            total_gb: (total * 10.0).round() / 10.0,
+        }
+    } else {
+        FilesystemStatus {
+            path: target_path.to_string(),
+            mount_point: "unmounted".to_string(),
+            used_gb: 0.0,
+            total_gb: 0.0,
+        }
+    }
 }
 
 async fn collector(state: SharedState, cfg: SharedConfig, reload_notify: Arc<Notify>) {
@@ -129,15 +191,12 @@ async fn collector(state: SharedState, cfg: SharedConfig, reload_notify: Arc<Not
             swap_total_mb: sys.total_swap() / 1_048_576,
         });
 
-        let (disk_used_gb, disk_total_gb) = disks
+        let filesystems: Vec<FilesystemStatus> = current_cfg
+            .filesystems
+            .paths
             .iter()
-            .find(|d| d.mount_point() == std::path::Path::new("/"))
-            .map(|d| {
-                let total = d.total_space() as f64 / 1_073_741_824.0;
-                let avail = d.available_space() as f64 / 1_073_741_824.0;
-                (total - avail, total)
-            })
-            .unwrap_or((0.0, 0.0));
+            .map(|p| resolve_filesystem(&disks, p))
+            .collect();
 
         let mut statuses = Vec::with_capacity(current_cfg.services.len());
         for svc in &current_cfg.services {
@@ -153,12 +212,10 @@ async fn collector(state: SharedState, cfg: SharedConfig, reload_notify: Arc<Not
             let mut lock = state.lock().unwrap();
             lock.history = ring.iter().cloned().collect();
             lock.uptime_secs = uptime_secs;
-            lock.disk_used_gb = (disk_used_gb * 10.0).round() / 10.0;
-            lock.disk_total_gb = (disk_total_gb * 10.0).round() / 10.0;
+            lock.filesystems = filesystems;
             lock.services = statuses;
         }
 
-        // Sleep until poll interval elapses OR SIGHUP triggers an immediate refresh
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(current_cfg.poll_interval_secs)) => {}
             _ = reload_notify.notified() => {}
@@ -217,8 +274,7 @@ async fn main() {
     let state = Arc::new(Mutex::new(DashboardPayload {
         history: Vec::new(),
         uptime_secs: 0,
-        disk_used_gb: 0.0,
-        disk_total_gb: 0.0,
+        filesystems: Vec::new(),
         services: Vec::new(),
     }));
 
