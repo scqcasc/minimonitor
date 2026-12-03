@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Radxa Zero 3W Status</title>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --ok: #22c55e; --bad: #ef4444; --accent: #38bdf8; }
+    body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 1.5rem; }
+    .grid { display: grid; gap: 1rem; max-width: 900px; margin: 0 auto; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+    .card { background: var(--card); border-radius: 10px; padding: 1.1rem; box-shadow: 0 4px 12px rgba(0,0,0,.25); }
+    .wide { grid-column: 1 / -1; }
+    h2 { margin: 0 0 .75rem; font-size: .95rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+    .badge { display: inline-flex; align-items: center; gap: .45rem; padding: .35rem .7rem; border-radius: 6px; background: #0f172a; margin: .25rem .4rem .25rem 0; font-size: .9rem; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--bad); }
+    .dot.ok { background: var(--ok); }
+    .bar-bg { background: #0f172a; height: 10px; border-radius: 5px; overflow: hidden; margin-top: .4rem; }
+    .bar-fill { background: var(--accent); height: 100%; transition: width .3s; }
+    svg { width: 100%; height: 180px; background: #0f172a; border-radius: 8px; }
+    .stat { font-size: 1.4rem; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="grid">
+    <div class="card wide">
+      <h2>Services</h2>
+      <span class="badge"><span id="dot-ag" class="dot"></span>AdGuard Home</span>
+      <span class="badge"><span id="dot-st" class="dot"></span>Syncthing</span>
+      <span class="badge"><span id="dot-cd" class="dot"></span>Caddy Proxy</span>
+    </div>
+
+    <div class="card">
+      <h2>Memory (RAM)</h2>
+      <div id="ram-text" class="stat">-- / -- MB</div>
+      <div class="bar-bg"><div id="ram-bar" class="bar-fill" style="width:0%"></div></div>
+    </div>
+
+    <div class="card">
+      <h2>Swap (ZRAM + SSD)</h2>
+      <div id="swap-text" class="stat">-- / -- MB</div>
+      <div class="bar-bg"><div id="swap-bar" class="bar-fill" style="width:0%"></div></div>
+    </div>
+
+    <div class="card">
+      <h2>Root SSD (/)</h2>
+      <div id="disk-text" class="stat">-- / -- GB</div>
+      <div class="bar-bg"><div id="disk-bar" class="bar-fill" style="width:0%"></div></div>
+    </div>
+
+    <div class="card wide">
+      <h2>SoC Temperature: <span id="temp-now" style="color:var(--accent)">-- °C</span></h2>
+      <svg id="chart" viewBox="0 0 600 180" preserveAspectRatio="none">
+        <polyline id="temp-line" fill="none" stroke="#38bdf8" stroke-width="2.5" points="" />
+      </svg>
+    </div>
+  </div>
+
+  <script>
+    async function refresh() {
+      const res = await fetch('/api/metrics');
+      const d = await res.json();
+      document.getElementById('dot-ag').classList.toggle('ok', d.adguard_ok);
+      document.getElementById('dot-st').classList.toggle('ok', d.syncthing_ok);
+      document.getElementById('dot-cd').classList.toggle('ok', d.caddy_ok);
+
+      if (d.history.length) {
+        const last = d.history[d.history.length - 1];
+        document.getElementById('ram-text').textContent = `${last.ram_used_mb} / ${last.ram_total_mb} MB`;
+        document.getElementById('ram-bar').style.width = `${(last.ram_used_mb / last.ram_total_mb) * 100}%`;
+
+        document.getElementById('swap-text').textContent = `${last.swap_used_mb} / ${last.swap_total_mb} MB`;
+        document.getElementById('swap-bar').style.width = last.swap_total_mb ? `${(last.swap_used_mb / last.swap_total_mb) * 100}%` : '0%';
+
+        document.getElementById('temp-now').textContent = `${last.temp_c.toFixed(1)} °C`;
+
+        const minT = 30, maxT = 85;
+        const pts = d.history.map((s, i) => {
+          const x = (i / Math.max(d.history.length - 1, 1)) * 600;
+          const clamped = Math.min(Math.max(s.temp_c, minT), maxT);
+          const y = 170 - ((clamped - minT) / (maxT - minT)) * 160;
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        }).join(' ');
+        document.getElementById('temp-line').setAttribute('points', pts);
+      }
+
+      document.getElementById('disk-text').textContent = `${d.disk_used_gb} / ${d.disk_total_gb} GB`;
+      document.getElementById('disk-bar').style.width = d.disk_total_gb ? `${(d.disk_used_gb / d.disk_total_gb) * 100}%` : '0%';
+    }
+    refresh();
+    setInterval(refresh, 5000);
+  </script>
+</body>
+</html>
