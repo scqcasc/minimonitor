@@ -3,11 +3,15 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
     env, fs,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, RwLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use sysinfo::{Disks, MemoryRefreshKind, RefreshKind, System};
-use tokio::process::Command;
+use tokio::{
+    process::Command,
+    signal::unix::{signal, SignalKind},
+    sync::Notify,
+};
 
 const MAX_POINTS: usize = 120;
 
@@ -64,6 +68,7 @@ struct DashboardPayload {
 }
 
 type SharedState = Arc<Mutex<DashboardPayload>>;
+type SharedConfig = Arc<RwLock<AppConfig>>;
 
 async fn read_soc_temp() -> f32 {
     tokio::fs::read_to_string("/sys/class/thermal/thermal_zone0/temp")
@@ -92,7 +97,7 @@ async fn is_unit_active(unit: &str) -> bool {
         .unwrap_or(false)
 }
 
-async fn collector(state: SharedState, cfg: AppConfig) {
+async fn collector(state: SharedState, cfg: SharedConfig, reload_notify: Arc<Notify>) {
     let mut sys = System::new_with_specifics(
         RefreshKind::nothing().with_memory(MemoryRefreshKind::everything()),
     );
@@ -100,6 +105,8 @@ async fn collector(state: SharedState, cfg: AppConfig) {
     let mut ring: VecDeque<Sample> = VecDeque::with_capacity(MAX_POINTS);
 
     loop {
+        let current_cfg = cfg.read().unwrap().clone();
+
         sys.refresh_memory();
         disks.refresh(true);
 
@@ -132,8 +139,8 @@ async fn collector(state: SharedState, cfg: AppConfig) {
             })
             .unwrap_or((0.0, 0.0));
 
-        let mut statuses = Vec::with_capacity(cfg.services.len());
-        for svc in &cfg.services {
+        let mut statuses = Vec::with_capacity(current_cfg.services.len());
+        for svc in &current_cfg.services {
             let active = is_unit_active(&svc.unit).await;
             statuses.push(ServiceStatus {
                 name: svc.name.clone(),
@@ -151,7 +158,27 @@ async fn collector(state: SharedState, cfg: AppConfig) {
             lock.services = statuses;
         }
 
-        tokio::time::sleep(Duration::from_secs(cfg.poll_interval_secs)).await;
+        // Sleep until poll interval elapses OR SIGHUP triggers an immediate refresh
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(current_cfg.poll_interval_secs)) => {}
+            _ = reload_notify.notified() => {}
+        }
+    }
+}
+
+async fn watch_sighup(config_path: String, cfg: SharedConfig, reload_notify: Arc<Notify>) {
+    let mut hup = signal(SignalKind::hangup()).expect("Failed to register SIGHUP handler");
+    while hup.recv().await.is_some() {
+        match parse_config(&config_path) {
+            Ok(new_cfg) => {
+                *cfg.write().unwrap() = new_cfg;
+                reload_notify.notify_one();
+                eprintln!("Reloaded configuration from {}", config_path);
+            }
+            Err(err) => {
+                eprintln!("Config reload failed (keeping active config): {}", err);
+            }
+        }
     }
 }
 
@@ -164,24 +191,28 @@ async fn metrics(State(state): State<SharedState>) -> Json<DashboardPayload> {
     Json(data)
 }
 
-fn load_config() -> AppConfig {
+fn config_path_from_args() -> String {
     let args: Vec<String> = env::args().collect();
-    let path = args
-        .windows(2)
+    args.windows(2)
         .find(|w| w[0] == "--config" || w[0] == "-c")
-        .map(|w| w[1].as_str())
-        .unwrap_or("/etc/radxa-dash/config.yaml");
+        .map(|w| w[1].clone())
+        .unwrap_or_else(|| "/etc/radxa-dash/config.yaml".to_string())
+}
 
-    let raw = fs::read_to_string(path)
-        .unwrap_or_else(|e| panic!("Failed to read config file '{}': {}", path, e));
-    yaml_serde::from_str(&raw)
-        .unwrap_or_else(|e| panic!("Failed to parse YAML config '{}': {}", path, e))
+fn parse_config(path: &str) -> Result<AppConfig, String> {
+    let raw = fs::read_to_string(path).map_err(|e| format!("read error: {}", e))?;
+    yaml_serde::from_str(&raw).map_err(|e| format!("YAML parse error: {}", e))
 }
 
 #[tokio::main]
 async fn main() {
-    let cfg = load_config();
-    let bind_addr = cfg.bind_addr.clone();
+    let config_path = config_path_from_args();
+    let initial_cfg = parse_config(&config_path)
+        .unwrap_or_else(|e| panic!("Failed to load '{}': {}", config_path, e));
+    let bind_addr = initial_cfg.bind_addr.clone();
+
+    let shared_cfg = Arc::new(RwLock::new(initial_cfg));
+    let reload_notify = Arc::new(Notify::new());
 
     let state = Arc::new(Mutex::new(DashboardPayload {
         history: Vec::new(),
@@ -191,7 +222,12 @@ async fn main() {
         services: Vec::new(),
     }));
 
-    tokio::spawn(collector(state.clone(), cfg));
+    tokio::spawn(watch_sighup(
+        config_path,
+        shared_cfg.clone(),
+        reload_notify.clone(),
+    ));
+    tokio::spawn(collector(state.clone(), shared_cfg, reload_notify));
 
     let app = Router::new()
         .route("/", get(index))

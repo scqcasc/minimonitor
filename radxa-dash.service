@@ -7,6 +7,7 @@ Type=simple
 User=nobody
 Group=nogroup
 ExecStart=/usr/local/bin/radxa-dash
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes
