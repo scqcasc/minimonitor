@@ -1,5 +1,7 @@
-# Radxa-Dash
+# MiniMonitor
 A simple dashboard for my Radxa 3W Zero running various tools.  It is very lightweight (has to be as the 3W Zero has 1GB RAM), and has no external requirements.  No CDN required.
+
+I initially called the radxa-dash, but I realized this could be used for monitoring any type of tiny server device.  So I changed the name to minimonitor.  
 
 ![radxa-dash screenshot](radxa-dash.png)
 
