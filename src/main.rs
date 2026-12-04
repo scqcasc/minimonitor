@@ -22,6 +22,8 @@ struct ServiceConfig {
     name: String,
     unit: String,
     #[serde(default)]
+    user: Option<String>,
+    #[serde(default)]
     url: Option<String>,
 }
 
@@ -112,9 +114,14 @@ async fn read_uptime_secs() -> u64 {
         .unwrap_or(0)
 }
 
-async fn is_unit_active(unit: &str) -> bool {
-    Command::new("systemctl")
-        .args(["is-active", "--quiet", unit])
+async fn is_unit_active(unit: &str, user: Option<&str>) -> bool {
+    let mut cmd = Command::new("systemctl");
+    if let Some(u) = user {
+        // Requires root privileges to bridge across the system bus into a user's systemd instance
+        let machine = format!("{}@.host", u);
+        cmd.args(["--machine", &machine, "--user"]);
+    }
+    cmd.args(["is-active", "--quiet", unit])
         .status()
         .await
         .map(|s| s.success())
@@ -203,7 +210,7 @@ async fn collector(state: SharedState, cfg: SharedConfig, reload_notify: Arc<Not
 
         let mut statuses = Vec::with_capacity(current_cfg.services.len());
         for svc in &current_cfg.services {
-            let active = is_unit_active(&svc.unit).await;
+            let active = is_unit_active(&svc.unit, svc.user.as_deref()).await;
             statuses.push(ServiceStatus {
                 name: svc.name.clone(),
                 active,

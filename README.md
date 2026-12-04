@@ -17,6 +17,8 @@ Download a release.  Extract it
 
 Note in v0.5.0 the service file assumes the name of your nobody group is nogroup.  If it's nobody, then you will have to change the group name in /etc/systemd/system/minimonitor.service
 
+After v0.5.0 the service runs as root and also allows for a user to be added to a service config to support user level services.
+
 Then
 
 ```
