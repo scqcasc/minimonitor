@@ -3,7 +3,26 @@ A simple dashboard for my Radxa 3W Zero running various tools.  It is very light
 
 I initially called the radxa-dash, but I realized this could be used for monitoring any type of tiny server device.  So I changed the name to minimonitor.  
 
-![minimonitor screenshot](minimonitor.png)
+![minimonitor screenshot](minimonitor-0.5.0.png)
+
+## Installation
+
+Download a release.  Extract it
+
+```
+  tar zxvf minimonitor-v0.5.0-x86_64-unknown-linux-musl.tar.gz
+  cd minimonitor-v0.5.0-x86_64-unknown-linux-musl
+  sudo ./install.sh
+```
+
+Note in v0.5.0 the service file assumes the name of your nobody group is nogroup.  If it's nobody, then you will have to change the group name in /etc/systemd/system/minimonitor.service
+
+Then
+
+```
+  sudo systemctl daemon-reload
+  sudo systemctl restart minimonitor
+```
 
 ## Configuration
 Create /etc/minimonitor/config.yaml (default).  Or you can run this as your own account. In this case put the config file anywhere and run the binary with the --config option:
